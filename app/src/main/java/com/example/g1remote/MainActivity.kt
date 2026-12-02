@@ -104,7 +104,8 @@ private enum class Screen {
     OPERATOR,
     VOICE,
     ENTERTAINMENT,
-    GUIDE
+    GUIDE,
+    LIVE_DEMO
 }
 
 // NEW: Language selection
@@ -442,6 +443,7 @@ private fun G1RemoteApp() {
         screen = when (screen) {
             Screen.DESTINATION -> Screen.LAB_GUIDE
             Screen.DEMO_DETAIL -> Screen.DEMONSTRATIONS
+            Screen.LIVE_DEMO -> Screen.DEMONSTRATIONS
             Screen.NAVIGATION -> Screen.DESTINATION
             Screen.WEBSITE -> Screen.LAB_INFO
             Screen.HOME -> Screen.WELCOME
@@ -468,7 +470,7 @@ private fun G1RemoteApp() {
             Screen.ENTERTAINMENT -> "robot_show"
             Screen.GUIDE -> "tour"
             Screen.LAB_GUIDE, Screen.DESTINATION, Screen.NAVIGATION -> "lab_guide"
-            Screen.DEMONSTRATIONS, Screen.DEMO_DETAIL -> "demonstrations"
+            Screen.DEMONSTRATIONS, Screen.DEMO_DETAIL, Screen.LIVE_DEMO -> "demonstrations"
             Screen.LAB_MAP -> "lab_map"
             Screen.LAB_INFO -> "lab_info"
             else -> "general"
@@ -624,7 +626,15 @@ private fun G1RemoteApp() {
                     onSelect = {
                         selectedDemo = it
                         screen = Screen.DEMO_DETAIL
+                    },
+                    header = {
+                        LiveDemoBanner(german = language == AppLanguage.DE) { screen = Screen.LIVE_DEMO }
                     }
+                )
+
+                Screen.LIVE_DEMO -> LiveDemoScreen(
+                    german = language == AppLanguage.DE,
+                    onBack = { screen = Screen.DEMONSTRATIONS }
                 )
 
                 Screen.DEMO_DETAIL -> DetailScreen(
@@ -1088,6 +1098,9 @@ private fun HomeScreen(
 
         // Battery warning (below 50 % / 20 %), pushed live from G1 Studio.
         BatteryBanner(battery, german = language == AppLanguage.DE)
+
+        // Send G1 back to its HOME spot (PIN; Studio checks it is safe first).
+        GoHomeCard(lang = if (language == AppLanguage.DE) "de" else "en")
 
         // Announcement from G1 Studio (pushed live).
         val ann = studioConfig.announcement
@@ -1857,7 +1870,8 @@ private fun CatalogScreen(
     subtitle: String,
     items: List<VisitorItem>,
     onBack: () -> Unit,
-    onSelect: (VisitorItem) -> Unit
+    onSelect: (VisitorItem) -> Unit,
+    header: (@Composable () -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -1873,6 +1887,8 @@ private fun CatalogScreen(
             color = Muted,
             fontSize = 13.sp
         )
+
+        header?.invoke()
 
         items.chunked(2).forEach { rowItems ->
             Row(
@@ -2986,6 +3002,22 @@ private fun TalkToG1Screen(
         "Hallo! Ich bin G1. Wie kann ich Ihnen helfen?")
     var status by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf(listOf("G1" to greeting())) }
+    // Visitors can also talk to G1 directly ("Hey G1 ..." into the robot's microphone):
+    // those conversations appear here too.
+    val voiceEvent by G1StudioSync.voice.collectAsState()
+    // "Try asking" cards chosen in G1 Studio (pushed live)
+    val talkCards by G1StudioSync.talkCards.collectAsState()
+    var lastVoiceSeq by remember { mutableStateOf(voiceEvent?.seq ?: 0L) }
+    LaunchedEffect(voiceEvent) {
+        val ev = voiceEvent ?: return@LaunchedEffect
+        if (ev.seq <= lastVoiceSeq) return@LaunchedEffect
+        lastVoiceSeq = ev.seq
+        // empty "heard" = the lab team made G1 say something from G1 Studio -> only G1's line
+        if (ev.heard.isNotBlank()) {
+            messages = messages + ((if (german) "Besucher (zu G1)" else "Visitor (to G1)") to ev.heard)
+        }
+        ev.reply?.takeIf { it.isNotBlank() }?.let { messages = messages + ("G1" to it) }
+    }
     // Destinations taught on the robot (teach & repeat guide service).
     var guideRoutes by remember { mutableStateOf<List<GuideRoute>>(emptyList()) }
     val routesVersion by G1StudioSync.routesVersion.collectAsState()
@@ -3069,6 +3101,35 @@ private fun TalkToG1Screen(
                             "Entschuldigung, ich kann Sie gerade nicht führen: $error"))
                         status = t("Guide not possible", "Führung nicht möglich")
                     }
+                } finally {
+                    requesting = false
+                }
+            }
+            return
+        }
+        // Spoken task: "Show me target A" / "Pick up the box" -> G1 looks, walks if needed, shows it.
+        if (G1TaskApi.isTask(spoken)) {
+            requesting = true
+            status = t("G1 is on it…", "G1 macht das…")
+            scope.launch {
+                try {
+                    val reply = G1TaskApi.handle(spoken, german)
+                    if (reply != null) {
+                        messages = messages + ("G1" to reply)
+                        status = t("Task running – watch G1", "Aufgabe läuft – schauen Sie zu G1")
+                    } else {
+                        val result = withContext(Dispatchers.IO) {
+                            askG1Backend(spoken, sessionId, if (german) "de" else "en")
+                        }
+                        onSessionIdChange(result.sessionId)
+                        messages = messages + ("G1" to result.answer)
+                        status = ""
+                    }
+                } catch (error: Exception) {
+                    messages = messages + ("G1" to t(
+                        "Sorry, I can't do that right now: ${error.message}",
+                        "Entschuldigung, das geht gerade nicht: ${error.message}"))
+                    status = t("Task not possible", "Aufgabe nicht möglich")
                 } finally {
                     requesting = false
                 }
@@ -3332,6 +3393,7 @@ private fun TalkToG1Screen(
         },
         onNewConversation = { startNewConversation() },
         onSuggestion = { showVisitorText(it) },
+        studioCards = talkCards.map { it.text(german) },
         extraSuggestions = listOf(
             t("What do you see?", "Was siehst du?"),
             t("Find a bottle", "Finde eine Flasche")
@@ -3452,5 +3514,32 @@ private fun resetG1Backend(sessionId: String) {
         }
     } finally {
         connection.disconnect()
+    }
+}
+
+
+@Composable
+private fun LiveDemoBanner(german: Boolean, onOpen: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Green)
+            .clickable(onClick = onOpen)
+            .padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (german) "LIVE: G1 zeigt, was es sieht" else "LIVE: G1 shows what it sees",
+                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp
+            )
+            Text(
+                if (german) "Wählen Sie ein Objekt - G1 findet es mit der Kamera und zeigt mit der Hand darauf."
+                else "Choose an object - G1 finds it with its camera and shows it with its hand.",
+                color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp
+            )
+        }
+        Text("›", color = Color.White, fontSize = 30.sp)
     }
 }

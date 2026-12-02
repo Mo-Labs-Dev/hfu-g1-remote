@@ -53,6 +53,21 @@ object G1StudioSync {
     private val _battery = MutableStateFlow(Battery())
     val battery: StateFlow<Battery> = _battery
 
+    /** "Try asking" buttons on the Talk screen, chosen in G1 Studio -> Interaction -> Speaking cards. */
+    data class TalkCard(val id: String, val category: String, val en: String, val de: String) {
+        fun text(german: Boolean) = if (german && de.isNotBlank()) de else en
+    }
+
+    private val _talkCards = MutableStateFlow<List<TalkCard>>(emptyList())
+    val talkCards: StateFlow<List<TalkCard>> = _talkCards
+
+    /** Something a visitor said DIRECTLY to G1 ("Hey G1 ...") and G1's answer. */
+    data class VoiceEvent(val heard: String, val reply: String?, val lang: String, val seq: Long)
+
+    private val _voice = MutableStateFlow<VoiceEvent?>(null)
+    val voice: StateFlow<VoiceEvent?> = _voice
+    private var voiceSeq = 0L
+
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected
 
@@ -92,7 +107,7 @@ object G1StudioSync {
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 _connected.value = true
-                scope.launch { refreshConfig() }
+                scope.launch { refreshConfig(); refreshTalkCards() }
                 _routesVersion.value = _routesVersion.value + 1     // catch up after a reconnect
             }
 
@@ -100,9 +115,19 @@ object G1StudioSync {
                 val type = runCatching { JSONObject(text).optString("type") }.getOrDefault("")
                 when (type) {
                     "app_config_changed" -> scope.launch { refreshConfig() }
+                    "talk_cards_changed" -> scope.launch { refreshTalkCards() }
                     "routes_changed" -> _routesVersion.value = _routesVersion.value + 1
                     "battery" -> runCatching {
                         _battery.value = parseBattery(JSONObject(text).getJSONObject("data"))
+                    }
+                    "voice" -> runCatching {
+                        val d = JSONObject(text).getJSONObject("data")
+                        voiceSeq += 1
+                        _voice.value = VoiceEvent(
+                            d.optString("heard"),
+                            if (d.isNull("reply")) null else d.optString("reply"),
+                            d.optString("lang", "en"), voiceSeq
+                        )
                     }
                 }
             }
@@ -160,6 +185,27 @@ object G1StudioSync {
                     ),
                     tiles = tiles
                 )
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    fun refreshTalkCards() {
+        runCatching {
+            val conn = URL("${G1Host.url(8000)}/api/interaction/cards/app").openConnection() as HttpURLConnection
+            conn.connectTimeout = 3000
+            conn.readTimeout = 4000
+            try {
+                if (conn.responseCode != 200) return@runCatching      // older Studio without cards
+                val arr = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("cards")
+                    ?: return@runCatching
+                _talkCards.value = (0 until arr.length()).mapNotNull { i ->
+                    val c = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val en = c.optString("en").trim()
+                    if (en.isEmpty()) null
+                    else TalkCard(c.optString("id"), c.optString("category"), en, c.optString("de").trim())
+                }
             } finally {
                 conn.disconnect()
             }

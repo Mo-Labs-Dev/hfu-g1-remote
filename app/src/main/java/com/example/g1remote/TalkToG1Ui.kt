@@ -69,7 +69,9 @@ fun TalkToG1Content(
     onMicClick: () -> Unit,
     onNewConversation: () -> Unit,
     onSuggestion: (String) -> Unit,
-    extraSuggestions: List<String> = emptyList()
+    extraSuggestions: List<String> = emptyList(),
+    // Speaking cards from G1 Studio (already in the visitor's language). Empty = built-in examples.
+    studioCards: List<String> = emptyList()
 ) {
     fun t(en: String, de: String) = if (isGerman) de else en
 
@@ -188,7 +190,8 @@ fun TalkToG1Content(
                         "Shake my hand",
                         "Can you wave?"
                     )
-                    (extraSuggestions + suggestions).take(5).forEach { s ->
+                    (if (studioCards.isNotEmpty()) studioCards
+                     else (extraSuggestions + suggestions).take(5)).forEach { s ->
                         PromptChip(text = s, enabled = !thinking && !listening) {
                             onSuggestion(s)
                         }
