@@ -1099,6 +1099,9 @@ private fun HomeScreen(
         // Battery warning (below 50 % / 20 %), pushed live from G1 Studio.
         BatteryBanner(battery, german = language == AppLanguage.DE)
 
+        // Send G1 back to its HOME spot (PIN; Studio checks it is safe first).
+        GoHomeCard(lang = if (language == AppLanguage.DE) "de" else "en")
+
         // Announcement from G1 Studio (pushed live).
         val ann = studioConfig.announcement
         val annText = if (language == AppLanguage.DE) ann.textDe.ifBlank { ann.textEn } else ann.textEn.ifBlank { ann.textDe }

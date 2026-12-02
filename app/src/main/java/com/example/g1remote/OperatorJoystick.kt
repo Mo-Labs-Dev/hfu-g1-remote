@@ -159,6 +159,10 @@ fun OperatorJoystickScreen(
 
         RobotAddressCard()
 
+        RobotPickerCard()
+
+        GoHomeCard()
+
         // ---------------- Unlock / session bar ----------------
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
