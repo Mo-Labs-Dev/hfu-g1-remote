@@ -48,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -361,6 +362,28 @@ private fun G1RemoteApp() {
             delay(1000L)
         }
     }
+    // G1 walks (started anywhere: app, Studio navigation test / Lab Map / mission, voice)
+    // -> show the walking screen with live camera + map. When it was opened this way, the app goes
+    // back Home afterwards (no tour feedback question).
+    var walkAutoOpened by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            try {
+                val g = G1GuideApi.status()
+                if (g.state in G1GuideApi.WALKING && g.state != "arrived" &&
+                    screen !in setOf(Screen.GUIDE, Screen.OPERATOR, Screen.SAFETY_PRESENTATION, Screen.FEEDBACK)
+                ) {
+                    guideRouteTitle = g.stopTitle.ifBlank { g.route.replace('_', ' ') }
+                    walkAutoOpened = true
+                    screen = Screen.GUIDE
+                }
+            } catch (_: Exception) {
+                // guide / Studio not reachable: nothing to show
+            }
+            delay(1500L)
+        }
+    }
+
     var activeWelcomeSessionId by remember { mutableStateOf<String?>(null) }
     var handledWelcomeSessionId by remember { mutableStateOf<String?>(null) }
     var welcomeText by remember { mutableStateOf("") }
@@ -484,6 +507,33 @@ private fun G1RemoteApp() {
         Screen.LAB_MAP, Screen.LAB_INFO, Screen.VISITOR_WELCOME
     )
 
+    // Standby: 3 minutes on Home without a touch -> Robo-Studio-style standby page; touch -> Home.
+    var lastTouch by remember { mutableStateOf(System.currentTimeMillis()) }
+    var standby by remember { mutableStateOf(false) }
+    LaunchedEffect(screen) { if (screen == Screen.GUIDE) standby = false }   // walking view wins
+    LaunchedEffect(screen) { lastTouch = System.currentTimeMillis() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5_000L)
+            if (!standby && screen == Screen.HOME &&
+                System.currentTimeMillis() - lastTouch > STANDBY_AFTER_MS
+            ) standby = true
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            // notice every touch (does not take it away from the buttons)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        lastTouch = System.currentTimeMillis()
+                    }
+                }
+            }
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -597,6 +647,7 @@ private fun G1RemoteApp() {
                     onBack = back,
                     onStarted = { title ->
                         guideRouteTitle = title
+                        walkAutoOpened = false
                         screen = Screen.GUIDE
                     }
                 )
@@ -673,6 +724,7 @@ private fun G1RemoteApp() {
                     onStartSafety = { screen = Screen.SAFETY_PRESENTATION },
                     onRealGuideStarted = { title ->
                         guideRouteTitle = title
+                        walkAutoOpened = false
                         screen = Screen.GUIDE
                     },
                     onGuidanceStarted = { guidanceSessionId ->
@@ -690,7 +742,10 @@ private fun G1RemoteApp() {
                     isGerman = language == AppLanguage.DE,
                     routeTitle = guideRouteTitle,
                     onDone = { finalState ->
-                        if (finalState == "done") {          // finished tour -> ask for feedback
+                        if (walkAutoOpened) {                  // walk started in Studio etc. -> just Home
+                            walkAutoOpened = false
+                            home()
+                        } else if (finalState == "done") {   // finished tour -> ask for feedback
                             feedbackContext = "tour:" + guideRouteTitle.take(30)
                             screen = Screen.FEEDBACK
                         } else {
@@ -717,11 +772,43 @@ private fun G1RemoteApp() {
                     onHome = home
                 )
             }
+
         }
 
         if (showFeedbackBar) {
             FeedbackBottomBar(german = german, onFeedback = openFeedback)
         }
+    }
+
+    // under the visitor welcome (a greeting always shows on top), over everything else
+    StandbyScreen(
+        visible = standby,
+        german = language == AppLanguage.DE,
+        battery = g1Battery,
+        backendOnline = backendStatus?.connected,
+        onWake = {
+            standby = false
+            lastTouch = System.currentTimeMillis()
+            home()
+        }
+    )
+
+    // Full-screen "Welcome" (logo in the middle) for a few seconds when G1 greets a visitor,
+    // then Home. Not over the operator joystick, feedback, safety talk or a running guide.
+    if (screen !in setOf(
+            Screen.OPERATOR, Screen.FEEDBACK, Screen.SAFETY_PRESENTATION,
+            Screen.NAVIGATION, Screen.GUIDE, Screen.LIVE_DEMO
+        )
+    ) {
+        VisitorWelcomePage(
+            german = language == AppLanguage.DE,
+            onFinished = {
+                standby = false
+                lastTouch = System.currentTimeMillis()
+                home()
+            }
+        )
+    }
     }
 }
 
@@ -1100,6 +1187,8 @@ private fun HomeScreen(
         BatteryBanner(battery, german = language == AppLanguage.DE)
 
         // Send G1 back to its HOME spot (PIN; Studio checks it is safe first).
+        // (visitor welcome is now the full-screen VisitorWelcomePage, see the main screen box)
+
         GoHomeCard(lang = if (language == AppLanguage.DE) "de" else "en")
 
         // Announcement from G1 Studio (pushed live).
