@@ -86,10 +86,14 @@ fun GuideScreen(
     }
     val active = s?.state in setOf("starting", "guiding", "explaining", "blocked", "replanning", "arrived", "returning")
 
+    // live camera + map with the route on the right while G1 walks
+    val showLive = active
+
+    Row(Modifier.fillMaxSize().background(Color(0xFFF5F8F6))) {
     Column(
         modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFFF5F8F6))
+            .weight(if (showLive) 0.44f else 1f)
+            .fillMaxHeight()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -125,7 +129,7 @@ fun GuideScreen(
                 fontSize = 52.sp
             )
         }
-        Text(headline, color = color, fontSize = 30.sp, fontWeight = FontWeight.Bold,
+        Text(headline, color = color, fontSize = if (showLive) 26.sp else 30.sp, fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center)
 
         val progress = (s?.progress ?: 0.0).toFloat().coerceIn(0f, 1f)
@@ -139,7 +143,7 @@ fun GuideScreen(
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier
-                    .fillMaxWidth(0.7f)
+                    .fillMaxWidth(if (showLive) 0.9f else 0.7f)
                     .height(14.dp)
                     .clip(RoundedCornerShape(50)),
                 color = GGreen,
@@ -171,7 +175,7 @@ fun GuideScreen(
                     }
                 },
                 modifier = Modifier
-                    .fillMaxWidth(0.6f)
+                    .fillMaxWidth(if (showLive) 0.85f else 0.6f)
                     .height(84.dp),
                 shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = GRed)
@@ -195,5 +199,12 @@ fun GuideScreen(
               "Bitte gehen Sie hinter G1 und halten Sie etwas Abstand."),
             color = GMuted, fontSize = 13.sp
         )
+    }
+    if (showLive) {
+        LiveWalkPanel(
+            german = isGerman,
+            modifier = Modifier.weight(0.56f).fillMaxHeight().padding(top = 20.dp, end = 20.dp, bottom = 20.dp)
+        )
+    }
     }
 }

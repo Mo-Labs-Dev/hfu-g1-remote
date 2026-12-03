@@ -183,6 +183,13 @@ fun RobotShowScreen(
             )
         }
 
+        // G1 dances to music (G1 Studio -> Interaction -> Dance)
+        DanceSection(german = isGerman)
+        Text(
+            t("👋 Single moves", "👋 Einzelne Bewegungen"),
+            fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ShowDark
+        )
+
         ShowGestures.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 row.forEach { g ->

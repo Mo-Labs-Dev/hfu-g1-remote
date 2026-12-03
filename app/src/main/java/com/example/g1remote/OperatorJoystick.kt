@@ -395,6 +395,34 @@ fun OperatorJoystickScreen(
             onRequest = { pendingMode = it }
         )
 
+        // Visitor Robot Show (gestures + dance in the app, Greeter handshake, Studio dance)
+        Surface(color = Color.White, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("🎭", fontSize = 28.sp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Robot Show for visitors", fontWeight = FontWeight.Bold, color = OperatorDark, fontSize = 16.sp)
+                    Text(
+                        when {
+                            status == null -> "status unknown"
+                            status?.demoEnabled == true -> "ON – visitors can start gestures and dances"
+                            else -> "OFF – gestures, dances and the greeting handshake are blocked"
+                        },
+                        color = OperatorMuted, fontSize = 13.sp
+                    )
+                    if (!unlocked) Text("Unlock with the PIN to change it.", color = OperatorMuted, fontSize = 12.sp)
+                }
+                Switch(
+                    checked = status?.demoEnabled == true,
+                    enabled = unlocked && status != null,
+                    onCheckedChange = { on ->
+                        scope.launch { client.setDemoMode(on)?.let { unlockError = it } }
+                    },
+                    colors = SwitchDefaults.colors(checkedTrackColor = OperatorGreen)
+                )
+            }
+        }
+
         pendingMode?.let { mode ->
             AlertDialog(
                 onDismissRequest = { pendingMode = null },

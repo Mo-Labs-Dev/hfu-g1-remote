@@ -102,13 +102,26 @@ object G1GuideApi {
         }
     }
 
+    /** Whatever is walking right now - started from the app, G1 Studio (Lab Map, navigation test,
+     *  missions) or by voice. Asks G1 Studio first (it knows both walking engines), then the guide. */
     suspend fun status(): GuideStatus = withContext(Dispatchers.IO) {
+        val studio = runCatching {
+            val req = Request.Builder().url("${G1Host.url(8000)}/api/map/guide").get().build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) null
+                else JSONObject(resp.body?.string().orEmpty()).takeIf { it.optString("state") !in setOf("", "offline") }
+            }
+        }.getOrNull()
+        if (studio != null) return@withContext parseStatus(studio)
         val req = Request.Builder().url("${G1GuideConfig.BASE_URL}/api/guide/status").get().build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw Exception("HTTP ${resp.code}")
             parseStatus(JSONObject(resp.body?.string().orEmpty()))
         }
     }
+
+    /** States in which G1 is walking (or about to / just arrived) - the app then shows the live view. */
+    val WALKING = setOf("starting", "guiding", "explaining", "blocked", "replanning", "arrived", "returning")
 
     /** Returns null when the guide started, otherwise the reason (from the robot). */
     suspend fun start(route: String, german: Boolean, returnHome: Boolean = true,
