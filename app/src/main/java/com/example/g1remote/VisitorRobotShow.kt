@@ -185,6 +185,8 @@ fun RobotShowScreen(
 
         // G1 dances to music (G1 Studio -> Interaction -> Dance)
         DanceSection(german = isGerman)
+        // G1 dance videos from Studio (simulation)
+        DanceVideoSection(german = isGerman)
         Text(
             t("👋 Single moves", "👋 Einzelne Bewegungen"),
             fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ShowDark
