@@ -60,8 +60,19 @@ data class GuideStatus(
 }
 
 /** Destination for autonomous walking (placed on the map in G1 Studio, no teaching needed). */
-data class MapDestination(val name: String, val titleEn: String, val titleDe: String, val x: Double, val y: Double) {
+data class MapDestination(
+    val name: String, val titleEn: String, val titleDe: String, val x: Double, val y: Double,
+    /** Place information from G1 Studio (Shows & Missions -> Places). */
+    val aboutEn: String = "", val aboutDe: String = "", val safetyEn: String = "", val safetyDe: String = "",
+    val contact: String = "",
+    /** Photo version ("" = no photo). */
+    val photo: String = ""
+) {
     fun title(german: Boolean): String = (if (german) titleDe else titleEn).ifBlank { name.replace('_', ' ') }
+    fun about(german: Boolean): String = (if (german) aboutDe.ifBlank { aboutEn } else aboutEn.ifBlank { aboutDe })
+    fun safety(german: Boolean): String = (if (german) safetyDe.ifBlank { safetyEn } else safetyEn.ifBlank { safetyDe })
+    fun photoUrl(): String? = if (photo.isBlank()) null
+        else "${G1Host.url(8000)}/api/map/destinations/${java.net.URLEncoder.encode(name, "UTF-8")}/photo.jpg?v=$photo"
 }
 
 object G1GuideApi {
@@ -156,11 +167,46 @@ object G1GuideApi {
                 (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
                     MapDestination(o.optString("name"), o.optString("title_en"), o.optString("title_de"),
-                        o.optDouble("x"), o.optDouble("y"))
+                        o.optDouble("x"), o.optDouble("y"),
+                        aboutEn = o.optString("about_en"), aboutDe = o.optString("about_de"),
+                        safetyEn = o.optString("safety_en"), safetyDe = o.optString("safety_de"),
+                        contact = o.optString("contact"), photo = o.optString("photo"))
                 }
             }
         }.getOrDefault(emptyList())
     }
+
+    /** Place photo from G1 Studio (null when missing / not reachable). */
+    suspend fun photo(url: String): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            http.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val bytes = resp.body?.bytes() ?: return@runCatching null
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        }.getOrNull()
+    }
+
+    /** Team: photo for a place (operator PIN, same as Studio). Returns null when saved, else the reason. */
+    suspend fun uploadPhoto(name: String, pin: String, bytes: ByteArray, mime: String): String? =
+        withContext(Dispatchers.IO) {
+            try {
+                val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+                    .addFormDataPart("pin", pin)
+                    .addFormDataPart("file", "photo.jpg", bytes.toRequestBody(mime.ifBlank { "image/jpeg" }.toMediaType()))
+                    .build()
+                val url = "${G1Host.url(8000)}/api/map/destinations/${java.net.URLEncoder.encode(name, "UTF-8")}/photo"
+                val slow = http.newBuilder().writeTimeout(30, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+                slow.newCall(Request.Builder().url(url).post(body).build()).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) null
+                    else runCatching { JSONObject(text).optString("detail") }.getOrNull()
+                        ?.takeIf { it.isNotBlank() } ?: "HTTP ${resp.code}"
+                }
+            } catch (e: Exception) {
+                "G1 Studio not reachable (${e.message})"
+            }
+        }
 
     /** G1 plans its own way to the destination. Returns null when started, else the reason. */
     suspend fun goto(destination: String, german: Boolean, returnHome: Boolean = true): String? =
