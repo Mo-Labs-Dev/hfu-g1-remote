@@ -185,6 +185,8 @@ fun RobotShowScreen(
 
         // G1 dances to music (G1 Studio -> Interaction -> Dance)
         DanceSection(german = isGerman)
+        // G1 dance videos from Studio (simulation)
+        DanceVideoSection(german = isGerman)
         Text(
             t("👋 Single moves", "👋 Einzelne Bewegungen"),
             fontSize = 22.sp, fontWeight = FontWeight.Bold, color = ShowDark
@@ -250,6 +252,91 @@ fun RobotShowScreen(
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
+        )
+
+        // Team only: switch the Robot Show for visitors on / off (PIN, moved here from the joystick)
+        RobotShowTeamSwitch(isGerman = isGerman, demoEnabled = s?.demoEnabled, onChanged = {
+            scope.launch { runCatching { status = G1DemoApi.status() } }
+        })
+    }
+}
+
+/**
+ * Small team card at the bottom of the Robot Show: ON / OFF for visitors. Asks for the operator
+ * PIN, takes control for a moment, switches, and gives control back at once.
+ */
+@Composable
+private fun RobotShowTeamSwitch(isGerman: Boolean, demoEnabled: Boolean?, onChanged: () -> Unit) {
+    fun t(en: String, de: String) = if (isGerman) de else en
+    val scope = rememberCoroutineScope()
+    var askFor by remember { mutableStateOf<Boolean?>(null) }     // wanted state while the PIN dialog is open
+    var pin by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Surface(color = Color.White, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(t("Team: Robot Show for visitors", "Team: Roboter-Show für Besucher"),
+                    fontWeight = FontWeight.Bold, color = ShowDark, fontSize = 15.sp)
+                Text(
+                    when (demoEnabled) {
+                        null -> t("status unknown", "Status unbekannt")
+                        true -> t("ON – visitors can start gestures and dances", "AN – Besucher können Gesten und Tänze starten")
+                        false -> t("OFF – gestures, dances and the greeting handshake are blocked",
+                            "AUS – Gesten, Tänze und Begrüßungs-Handschlag sind gesperrt")
+                    },
+                    color = ShowMuted, fontSize = 12.sp
+                )
+                error?.let { Text(it, color = Color(0xFFB3261E), fontSize = 12.sp) }
+            }
+            Switch(
+                checked = demoEnabled == true,
+                enabled = demoEnabled != null && !busy,
+                onCheckedChange = { on -> askFor = on; pin = ""; error = null },
+                colors = SwitchDefaults.colors(checkedTrackColor = ShowGreen)
+            )
+        }
+    }
+
+    askFor?.let { want ->
+        AlertDialog(
+            onDismissRequest = { askFor = null },
+            title = { Text(if (want) t("Robot Show ON", "Roboter-Show AN") else t("Robot Show OFF", "Roboter-Show AUS")) },
+            text = {
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { v -> pin = v.filter { it.isDigit() }.take(8) },
+                    singleLine = true,
+                    label = { Text(t("Operator PIN", "Operator-PIN")) },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = pin.length >= 4 && !busy,
+                    onClick = {
+                        busy = true
+                        val p = pin
+                        askFor = null
+                        scope.launch {
+                            val client = G1TeleopClient()
+                            error = client.unlock(p, "robot show")
+                            if (error == null) {
+                                error = client.setDemoMode(want)
+                                client.lock()
+                            }
+                            busy = false
+                            onChanged()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ShowGreen)
+                ) { Text(t("Switch", "Umschalten")) }
+            },
+            dismissButton = { OutlinedButton(onClick = { askFor = null }) { Text(t("Cancel", "Abbrechen")) } }
         )
     }
 }

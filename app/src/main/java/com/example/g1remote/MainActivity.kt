@@ -106,7 +106,8 @@ private enum class Screen {
     VOICE,
     ENTERTAINMENT,
     GUIDE,
-    LIVE_DEMO
+    LIVE_DEMO,
+    SHOW_RUN
 }
 
 // NEW: Language selection
@@ -369,9 +370,18 @@ private fun G1RemoteApp() {
     LaunchedEffect(Unit) {
         while (true) {
             try {
+                // a show / tour from G1 Studio (Shows & Missions) -> its own screen with Continue + Stop
+                val show = G1ShowApi.state()
+                if (show != null && show.active && show.target != "sim") {
+                    if (screen !in setOf(Screen.SHOW_RUN, Screen.OPERATOR, Screen.SAFETY_PRESENTATION)) {
+                        screen = Screen.SHOW_RUN
+                    }
+                    delay(1500L)
+                    continue
+                }
                 val g = G1GuideApi.status()
                 if (g.state in G1GuideApi.WALKING && g.state != "arrived" &&
-                    screen !in setOf(Screen.GUIDE, Screen.OPERATOR, Screen.SAFETY_PRESENTATION, Screen.FEEDBACK)
+                    screen !in setOf(Screen.GUIDE, Screen.OPERATOR, Screen.SAFETY_PRESENTATION, Screen.FEEDBACK, Screen.SHOW_RUN)
                 ) {
                     guideRouteTitle = g.stopTitle.ifBlank { g.route.replace('_', ' ') }
                     walkAutoOpened = true
@@ -491,7 +501,7 @@ private fun G1RemoteApp() {
         feedbackContext = when (screen) {
             Screen.VOICE -> "talk"
             Screen.ENTERTAINMENT -> "robot_show"
-            Screen.GUIDE -> "tour"
+            Screen.GUIDE, Screen.SHOW_RUN -> "tour"
             Screen.LAB_GUIDE, Screen.DESTINATION, Screen.NAVIGATION -> "lab_guide"
             Screen.DEMONSTRATIONS, Screen.DEMO_DETAIL, Screen.LIVE_DEMO -> "demonstrations"
             Screen.LAB_MAP -> "lab_map"
@@ -754,6 +764,12 @@ private fun G1RemoteApp() {
                     }
                 )
 
+                // Show / tour from G1 Studio: opens by itself, Continue at the questions stops, Stop.
+                Screen.SHOW_RUN -> ShowRunScreen(
+                    german = language == AppLanguage.DE,
+                    onDone = { home() }
+                )
+
                 Screen.FEEDBACK -> FeedbackScreen(
                     german = language == AppLanguage.DE,
                     context = feedbackContext,
@@ -797,7 +813,7 @@ private fun G1RemoteApp() {
     // then Home. Not over the operator joystick, feedback, safety talk or a running guide.
     if (screen !in setOf(
             Screen.OPERATOR, Screen.FEEDBACK, Screen.SAFETY_PRESENTATION,
-            Screen.NAVIGATION, Screen.GUIDE, Screen.LIVE_DEMO
+            Screen.NAVIGATION, Screen.GUIDE, Screen.LIVE_DEMO, Screen.SHOW_RUN
         )
     ) {
         VisitorWelcomePage(
@@ -808,6 +824,12 @@ private fun G1RemoteApp() {
                 home()
             }
         )
+    }
+
+    // Someone is too close to G1: gentle full page "please keep your distance" (G1 Studio ->
+    // Settings -> Personal space). On top of everything except the operator joystick.
+    if (screen != Screen.OPERATOR) {
+        KeepDistancePage(german = language == AppLanguage.DE)
     }
     }
 }
@@ -1438,16 +1460,42 @@ private val G1_CAMERA_SNAPSHOT_URL: String get() = G1Host.url(8770) + "/snapshot
 
 @Composable
 private fun HomeCameraPreview(language: AppLanguage) {
+    // G1's head camera and the webcam side by side, same size
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        CameraTile(
+            language = language,
+            modifier = Modifier.weight(1f),
+            title = tr(language, "G1 Head Camera", "G1 Kopfkamera"),
+            url = G1_CAMERA_SNAPSHOT_URL,
+            info = tr(language, "Read-only view from G1's head camera.", "Nur-Lese-Ansicht der G1-Kopfkamera.")
+        )
+        CameraTile(
+            language = language,
+            modifier = Modifier.weight(1f),
+            title = tr(language, "G1 Webcam", "G1 Webcam"),
+            url = G1_WEBCAM_SNAPSHOT_URL,
+            info = tr(language, "Read-only view from the webcam on G1.", "Nur-Lese-Ansicht der Webcam am G1.")
+        )
+    }
+}
+
+// webcam picture through G1 Studio (the Greeter keeps it fresh)
+private val G1_WEBCAM_SNAPSHOT_URL: String get() = G1Host.url(8000) + "/api/greeter/live.jpg"
+
+@Composable
+private fun CameraTile(language: AppLanguage, modifier: Modifier, title: String, url: String, info: String) {
     var frame by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
 
     // Fetch snapshots only while Home is displayed; no robot control commands.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(url) {
         while (true) {
             try {
                 val bitmap = withContext(Dispatchers.IO) {
-                    val connection = (URL(G1_CAMERA_SNAPSHOT_URL).openConnection()
-                            as HttpURLConnection)
+                    val connection = (URL(url).openConnection() as HttpURLConnection)
                     try {
                         connection.connectTimeout = 2500
                         connection.readTimeout = 2500
@@ -1474,7 +1522,7 @@ private fun HomeCameraPreview(language: AppLanguage) {
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -1482,10 +1530,10 @@ private fun HomeCameraPreview(language: AppLanguage) {
         Row(
             modifier = Modifier.fillMaxWidth().height(140.dp).padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
-                modifier = Modifier.width(220.dp).fillMaxHeight()
+                modifier = Modifier.width(210.dp).fillMaxHeight()
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF1B2A25)),
                 contentAlignment = Alignment.Center
@@ -1493,7 +1541,7 @@ private fun HomeCameraPreview(language: AppLanguage) {
                 if (frame != null) {
                     Image(
                         bitmap = frame!!,
-                        contentDescription = "Physical G1 camera preview",
+                        contentDescription = title,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
@@ -1515,12 +1563,8 @@ private fun HomeCameraPreview(language: AppLanguage) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Videocam, null, tint = Green)
                     Spacer(Modifier.width(7.dp))
-                    Text(
-                        tr(language, "G1 Live Camera", "G1 Live-Kamera"),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Dark
-                    )
+                    Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Dark,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(
                     if (frame != null) tr(language, "Connected · Refreshes every second", "Verbunden · Aktualisierung jede Sekunde")
@@ -1529,9 +1573,7 @@ private fun HomeCameraPreview(language: AppLanguage) {
                     fontSize = 12.sp
                 )
                 Text(
-                    cameraError ?: tr(language,
-                        "Read-only view from G1's physical camera.",
-                        "Nur-Lese-Ansicht der G1-Kamera."),
+                    cameraError ?: info,
                     color = Muted,
                     fontSize = 11.sp,
                     maxLines = 2,

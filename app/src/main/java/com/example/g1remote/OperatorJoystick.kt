@@ -121,8 +121,11 @@ fun OperatorJoystickScreen(
         }
     }
 
+    // Arms tab: while the arms are taken the walking sticks are off (one motion owner)
+    var armsActive by remember { mutableStateOf(false) }
+
     val connected = connection == TeleopConnection.CONNECTED
-    val sticksEnabled = unlocked && connected && status?.estop != true
+    val sticksEnabled = unlocked && connected && status?.estop != true && !armsActive
 
     Column(
         modifier = Modifier
@@ -156,12 +159,6 @@ fun OperatorJoystickScreen(
                 Icon(Icons.Default.Home, contentDescription = "Home", tint = OperatorGreen)
             }
         }
-
-        RobotAddressCard()
-
-        RobotPickerCard()
-
-        GoHomeCard()
 
         // ---------------- Unlock / session bar ----------------
         Card(
@@ -388,40 +385,21 @@ fun OperatorJoystickScreen(
             }
         }
 
+        ArmControlCard(
+            token = token,
+            unlocked = unlocked && connected && status?.estop != true,
+            onActiveChange = { on ->
+                armsActive = on
+                if (on) { walkX = 0f; walkY = 0f; turnX = 0f; turnY = 0f }
+            }
+        )
+
         RobotModeCard(
             status = status,
             enabled = unlocked && !modeBusy,
             busy = modeBusy,
             onRequest = { pendingMode = it }
         )
-
-        // Visitor Robot Show (gestures + dance in the app, Greeter handshake, Studio dance)
-        Surface(color = Color.White, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("🎭", fontSize = 28.sp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Robot Show for visitors", fontWeight = FontWeight.Bold, color = OperatorDark, fontSize = 16.sp)
-                    Text(
-                        when {
-                            status == null -> "status unknown"
-                            status?.demoEnabled == true -> "ON – visitors can start gestures and dances"
-                            else -> "OFF – gestures, dances and the greeting handshake are blocked"
-                        },
-                        color = OperatorMuted, fontSize = 13.sp
-                    )
-                    if (!unlocked) Text("Unlock with the PIN to change it.", color = OperatorMuted, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = status?.demoEnabled == true,
-                    enabled = unlocked && status != null,
-                    onCheckedChange = { on ->
-                        scope.launch { client.setDemoMode(on)?.let { unlockError = it } }
-                    },
-                    colors = SwitchDefaults.colors(checkedTrackColor = OperatorGreen)
-                )
-            }
-        }
 
         pendingMode?.let { mode ->
             AlertDialog(
@@ -447,6 +425,16 @@ fun OperatorJoystickScreen(
                     OutlinedButton(onClick = { pendingMode = null }) { Text("Cancel") }
                 }
             )
+        }
+
+        // Connection (robot address, which robot) - folded away, the page is for controls
+        var showConnection by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { showConnection = !showConnection }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (showConnection) "Hide connection settings" else "Connection settings (robot address, robot)")
+        }
+        if (showConnection) {
+            RobotAddressCard()
+            RobotPickerCard()
         }
 
         Surface(color = OperatorMint, shape = RoundedCornerShape(12.dp)) {
