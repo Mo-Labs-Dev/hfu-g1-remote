@@ -45,7 +45,7 @@ object G1ArmApi {
     data class Pose(val name: String, val title: String, val builtin: Boolean)
     data class Status(
         val active: Boolean, val phase: String, val note: String, val result: String,
-        val poses: List<Pose>, val handCm: Map<String, List<Double>>
+        val poses: List<Pose>, val handCm: Map<String, List<Double>>, val carrying: Boolean = false
     )
 
     private fun call(path: String, body: JSONObject? = null): Pair<Int, JSONObject> {
@@ -83,7 +83,7 @@ object G1ArmApi {
             }
         }
         return Status(js.optBoolean("active"), js.optString("phase", "idle"), js.optString("note"),
-            js.optString("result"), poses, hands)
+            js.optString("result"), poses, hands, js.optBoolean("carrying"))
     }
 
     suspend fun status(): Status? = withContext(Dispatchers.IO) {
@@ -170,7 +170,10 @@ private fun HoldButton(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ArmControlCard(token: String?, unlocked: Boolean, onActiveChange: (Boolean) -> Unit) {
+fun ArmControlCard(
+    token: String?, unlocked: Boolean, onActiveChange: (Boolean) -> Unit,
+    onCarryChange: (Boolean) -> Unit = {}
+) {
     val scope = rememberCoroutineScope()
     var st by remember { mutableStateOf<G1ArmApi.Status?>(null) }
     var side by remember { mutableStateOf("right") }
@@ -179,18 +182,23 @@ fun ArmControlCard(token: String?, unlocked: Boolean, onActiveChange: (Boolean) 
     var busy by remember { mutableStateOf(false) }
     val active = st?.active == true
     val ready = active && st?.phase == "active"
+    val carrying = active && st?.carrying == true
     val onActive by rememberUpdatedState(onActiveChange)
+    val onCarry by rememberUpdatedState(onCarryChange)
+    val carryingNow by rememberUpdatedState(carrying)
 
     LaunchedEffect(Unit) {
         while (isActive) {
             st = G1ArmApi.status()
-            onActive(st?.active == true)
+            val c = st?.active == true && st?.carrying == true
+            onActive(st?.active == true && !c)        // carrying: walking sticks stay on (slow)
+            onCarry(c)
             delay(if (st?.active == true) 400L else 1500L)
         }
     }
-    // leaving the screen: arms home
+    // leaving the screen: arms home - but never drop a box that G1 is carrying
     DisposableEffect(Unit) {
-        onDispose { CoroutineScope(Dispatchers.IO).launch { G1ArmApi.stop() } }
+        onDispose { if (!carryingNow) CoroutineScope(Dispatchers.IO).launch { G1ArmApi.stop() } }
     }
 
     fun report(r: String?) {
@@ -210,6 +218,7 @@ fun ArmControlCard(token: String?, unlocked: Boolean, onActiveChange: (Boolean) 
                             !unlocked -> "Unlock with the PIN to move the arms."
                             !active -> "Arms free. G1 must stand still in walking mode."
                             st?.phase == "ramp_in" -> "Taking the arms..."
+                            carrying -> "Carrying – G1 holds the box. Walk slowly with the sticks. Stop, then 'Put down'."
                             st?.phase == "active" -> "Hold a button to move – let go and the arms stop."
                             else -> "Arms going home..."
                         } + (st?.note?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
@@ -233,6 +242,7 @@ fun ArmControlCard(token: String?, unlocked: Boolean, onActiveChange: (Boolean) 
                 } else {
                     Button(
                         onClick = { scope.launch { report(G1ArmApi.post("home", token)) } },
+                        enabled = !carrying,                 // put the box down first
                         colors = ButtonDefaults.buttonColors(containerColor = ARed)
                     ) { Text("Arms home") }
                 }
@@ -243,6 +253,45 @@ fun ArmControlCard(token: String?, unlocked: Boolean, onActiveChange: (Boolean) 
             }
 
             if (active) {
+                // ---------------- carry: hold a box and walk ----------------
+                Surface(color = AMint, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (carrying) "📦 Carrying" else "📦 Carry a box", fontWeight = FontWeight.Bold,
+                                color = ADark, fontSize = 14.sp)
+                            Text(
+                                if (carrying) "Arms hold the box while G1 walks (slow). Stop walking before 'Put down'."
+                                else "1. 'Hold a box' pose  2. move both hands until they touch the box  3. Carry",
+                                color = AMuted, fontSize = 12.sp
+                            )
+                        }
+                        if (!carrying) {
+                            Button(
+                                onClick = {
+                                    error = null
+                                    scope.launch {
+                                        report(G1ArmApi.post("carry", token, JSONObject().put("squeeze_cm", 1.5)))
+                                        st = G1ArmApi.status()
+                                    }
+                                },
+                                enabled = ready,
+                                colors = ButtonDefaults.buttonColors(containerColor = AGreen)
+                            ) { Text("Carry") }
+                        } else {
+                            Button(
+                                onClick = {
+                                    error = null
+                                    scope.launch {
+                                        report(G1ArmApi.post("putdown", token))
+                                        st = G1ArmApi.status()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = AGreen)
+                            ) { Text("Put down") }
+                        }
+                    }
+                }
+
                 // ---------------- poses ----------------
                 Text("Poses (hold until G1 is there)", fontWeight = FontWeight.SemiBold, color = ADark, fontSize = 13.sp)
                 val poses = st?.poses.orEmpty()
@@ -251,7 +300,7 @@ fun ArmControlCard(token: String?, unlocked: Boolean, onActiveChange: (Boolean) 
                         row.forEach { p ->
                             HoldButton(
                                 label = p.title,
-                                enabled = ready,
+                                enabled = ready && !carrying,
                                 modifier = Modifier.weight(1f),
                                 onDown = {
                                     val r = G1ArmApi.post("pose", token, JSONObject().put("name", p.name))
@@ -304,29 +353,29 @@ fun ArmControlCard(token: String?, unlocked: Boolean, onActiveChange: (Boolean) 
                     Column(Modifier.weight(1.4f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Spacer(Modifier.weight(1f))
-                            HoldButton("▲ forward", ready, Modifier.weight(1f), onRepeat = handStep(HAND_STEP_M, 0.0, 0.0))
+                            HoldButton("▲ forward", ready && !carrying, Modifier.weight(1f), onRepeat = handStep(HAND_STEP_M, 0.0, 0.0))
                             Spacer(Modifier.weight(1f))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            HoldButton("◀ left", ready, Modifier.weight(1f), onRepeat = handStep(0.0, HAND_STEP_M, 0.0))
-                            HoldButton("▼ back", ready, Modifier.weight(1f), onRepeat = handStep(-HAND_STEP_M, 0.0, 0.0))
-                            HoldButton("right ▶", ready, Modifier.weight(1f), onRepeat = handStep(0.0, -HAND_STEP_M, 0.0))
+                            HoldButton("◀ left", ready && !carrying, Modifier.weight(1f), onRepeat = handStep(0.0, HAND_STEP_M, 0.0))
+                            HoldButton("▼ back", ready && !carrying, Modifier.weight(1f), onRepeat = handStep(-HAND_STEP_M, 0.0, 0.0))
+                            HoldButton("right ▶", ready && !carrying, Modifier.weight(1f), onRepeat = handStep(0.0, -HAND_STEP_M, 0.0))
                         }
                     }
                     // up / down
                     Column(Modifier.weight(0.6f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        HoldButton("up", ready, Modifier.fillMaxWidth(), onRepeat = handStep(0.0, 0.0, HAND_STEP_M))
-                        HoldButton("down", ready, Modifier.fillMaxWidth(), onRepeat = handStep(0.0, 0.0, -HAND_STEP_M))
+                        HoldButton("up", ready && !carrying, Modifier.fillMaxWidth(), onRepeat = handStep(0.0, 0.0, HAND_STEP_M))
+                        HoldButton("down", ready && !carrying, Modifier.fillMaxWidth(), onRepeat = handStep(0.0, 0.0, -HAND_STEP_M))
                     }
                     // wrist
                     Column(Modifier.weight(0.9f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            HoldButton("⟲ turn", ready, Modifier.weight(1f), onRepeat = wristStep("wrist_roll", WRIST_STEP_DEG))
-                            HoldButton("turn ⟳", ready, Modifier.weight(1f), onRepeat = wristStep("wrist_roll", -WRIST_STEP_DEG))
+                            HoldButton("⟲ turn", ready && !carrying, Modifier.weight(1f), onRepeat = wristStep("wrist_roll", WRIST_STEP_DEG))
+                            HoldButton("turn ⟳", ready && !carrying, Modifier.weight(1f), onRepeat = wristStep("wrist_roll", -WRIST_STEP_DEG))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            HoldButton("tilt up", ready, Modifier.weight(1f), onRepeat = wristStep("wrist_pitch", -WRIST_STEP_DEG))
-                            HoldButton("tilt down", ready, Modifier.weight(1f), onRepeat = wristStep("wrist_pitch", WRIST_STEP_DEG))
+                            HoldButton("tilt up", ready && !carrying, Modifier.weight(1f), onRepeat = wristStep("wrist_pitch", -WRIST_STEP_DEG))
+                            HoldButton("tilt down", ready && !carrying, Modifier.weight(1f), onRepeat = wristStep("wrist_pitch", WRIST_STEP_DEG))
                         }
                     }
                 }

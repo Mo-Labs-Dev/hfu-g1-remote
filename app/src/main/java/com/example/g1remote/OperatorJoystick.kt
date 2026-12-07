@@ -42,6 +42,7 @@ private val StopRed = Color(0xFFB3261E)
 private const val SEND_PERIOD_MS = 100L      // 10 Hz (server dead-man: 300 ms)
 private const val RECONNECT_PERIOD_MS = 1000L
 private const val SLOW_SCALE = 0.5f
+private const val CARRY_SCALE = 0.35f     // carrying a box: walk slowly
 
 /**
  * Real operator joystick for the G1.
@@ -71,6 +72,7 @@ fun OperatorJoystickScreen(
     var unlockError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var slowMode by remember { mutableStateOf(true) }
+    var armsCarrying by remember { mutableStateOf(false) }     // Arms tab: G1 carries a box -> walk slowly
 
     // Raw stick values (-1..1). nx: right+, ny: up+.
     var walkX by remember { mutableStateOf(0f) }
@@ -108,7 +110,7 @@ fun OperatorJoystickScreen(
                 x = (walkY + turnY).coerceIn(-1f, 1f),
                 y = -walkX,         // stick right -> move right (robot -y)
                 yaw = -turnX,       // stick right -> turn right (robot -yaw)
-                scale = if (slowMode) SLOW_SCALE else 1f
+                scale = if (armsCarrying) CARRY_SCALE else if (slowMode) SLOW_SCALE else 1f
             )
             delay(SEND_PERIOD_MS)
         }
@@ -391,7 +393,8 @@ fun OperatorJoystickScreen(
             onActiveChange = { on ->
                 armsActive = on
                 if (on) { walkX = 0f; walkY = 0f; turnX = 0f; turnY = 0f }
-            }
+            },
+            onCarryChange = { armsCarrying = it }
         )
 
         RobotModeCard(
