@@ -56,7 +56,8 @@ private const val CARRY_SCALE = 0.35f     // carrying a box: walk slowly
 @Composable
 fun OperatorJoystickScreen(
     onBack: () -> Unit,
-    onHome: () -> Unit
+    onHome: () -> Unit,
+    onStudy: () -> Unit = {}
 ) {
     val client = remember { G1TeleopClient() }
     val scope = rememberCoroutineScope()

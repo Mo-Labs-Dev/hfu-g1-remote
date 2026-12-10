@@ -107,8 +107,12 @@ private enum class Screen {
     ENTERTAINMENT,
     GUIDE,
     LIVE_DEMO,
-    SHOW_RUN
+    SHOW_RUN,
+    STUDY
 }
+
+/** Operator screens: nothing for visitors pops up over these (welcome, tours, keep distance ...). */
+private val OPERATOR_SCREENS = setOf(Screen.OPERATOR, Screen.STUDY)
 
 // NEW: Language selection
 private enum class AppLanguage {
@@ -333,7 +337,7 @@ private fun G1RemoteApp() {
                     // Never pull the operator away from the joystick.
                     if (screen != Screen.SAFETY_PRESENTATION &&
                         screen != Screen.VISITOR_WELCOME &&
-                        screen != Screen.OPERATOR &&
+                        screen !in OPERATOR_SCREENS &&
                         screen != Screen.GUIDE) {
                         autoGuidanceSessionId = id
                         guidanceFinishedAt = null
@@ -370,10 +374,16 @@ private fun G1RemoteApp() {
     LaunchedEffect(Unit) {
         while (true) {
             try {
+                // study session running: the Study module shows the live session; no visitor screens pop up
+                if (G1StudyApi.state()?.active == true) {
+                    if (screen != Screen.STUDY && screen != Screen.OPERATOR) screen = Screen.STUDY
+                    delay(1500L)
+                    continue
+                }
                 // a show / tour from G1 Studio (Shows & Missions) -> its own screen with Continue + Stop
                 val show = G1ShowApi.state()
                 if (show != null && show.active && show.target != "sim") {
-                    if (screen !in setOf(Screen.SHOW_RUN, Screen.OPERATOR, Screen.SAFETY_PRESENTATION)) {
+                    if (screen !in setOf(Screen.SHOW_RUN, Screen.OPERATOR, Screen.STUDY, Screen.SAFETY_PRESENTATION)) {
                         screen = Screen.SHOW_RUN
                     }
                     delay(1500L)
@@ -381,7 +391,7 @@ private fun G1RemoteApp() {
                 }
                 val g = G1GuideApi.status()
                 if (g.state in G1GuideApi.WALKING && g.state != "arrived" &&
-                    screen !in setOf(Screen.GUIDE, Screen.OPERATOR, Screen.SAFETY_PRESENTATION, Screen.FEEDBACK, Screen.SHOW_RUN)
+                    screen !in setOf(Screen.GUIDE, Screen.OPERATOR, Screen.STUDY, Screen.SAFETY_PRESENTATION, Screen.FEEDBACK, Screen.SHOW_RUN)
                 ) {
                     guideRouteTitle = g.stopTitle.ifBlank { g.route.replace('_', ' ') }
                     walkAutoOpened = true
@@ -420,7 +430,7 @@ private fun G1RemoteApp() {
                     // Show the welcome screen for this newly detected visitor.
                     welcomeScreenSessionId = id
                     // Never pull the operator away from the joystick.
-                    if (screen != Screen.OPERATOR && screen != Screen.GUIDE) {
+                    if (screen !in OPERATOR_SCREENS && screen != Screen.GUIDE) {
                         screen = Screen.VISITOR_WELCOME
                     }
                 }
@@ -785,8 +795,11 @@ private fun G1RemoteApp() {
                 // Operator joystick (PIN-protected on the robot server).
                 Screen.OPERATOR -> OperatorJoystickScreen(
                     onBack = home,
-                    onHome = home
+                    onHome = home,
                 )
+
+                // Study module (Home tile): start / stop / jump + live view; steps and texts in Robo Studio
+                Screen.STUDY -> StudyScreen(onBack = home)
             }
 
         }
@@ -812,7 +825,7 @@ private fun G1RemoteApp() {
     // Full-screen "Welcome" (logo in the middle) for a few seconds when G1 greets a visitor,
     // then Home. Not over the operator joystick, feedback, safety talk or a running guide.
     if (screen !in setOf(
-            Screen.OPERATOR, Screen.FEEDBACK, Screen.SAFETY_PRESENTATION,
+            Screen.OPERATOR, Screen.STUDY, Screen.FEEDBACK, Screen.SAFETY_PRESENTATION,
             Screen.NAVIGATION, Screen.GUIDE, Screen.LIVE_DEMO, Screen.SHOW_RUN
         )
     ) {
@@ -828,7 +841,7 @@ private fun G1RemoteApp() {
 
     // Someone is too close to G1: gentle full page "please keep your distance" (G1 Studio ->
     // Settings -> Personal space). On top of everything except the operator joystick.
-    if (screen != Screen.OPERATOR) {
+    if (screen !in OPERATOR_SCREENS) {
         KeepDistancePage(german = language == AppLanguage.DE)
     }
     }
@@ -1132,6 +1145,7 @@ private fun HomeScreen(
         Screen.LAB_INFO -> "lab_info"
         Screen.SAFETY_PRESENTATION -> "safety"
         Screen.ENTERTAINMENT -> "robot_show"
+        Screen.STUDY -> "study"
         else -> ""
     }
 
@@ -1194,6 +1208,16 @@ private fun HomeScreen(
             ),
             R.drawable.robot,
             Screen.ENTERTAINMENT
+        ),
+
+        HomeTile(
+            tr(
+                language,
+                "Study",
+                "Studie"
+            ),
+            R.drawable.lab,
+            Screen.STUDY
         )
     ).filter { studioConfig.tileVisible(tileKey(it.screen)) }
 
