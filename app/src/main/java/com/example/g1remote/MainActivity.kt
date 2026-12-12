@@ -1055,6 +1055,8 @@ private fun RemoteHeader(
         }
 
         Spacer(Modifier.width(10.dp))
+        VisitorQrButton()                       // small QR -> big "Talk to G1" QR for visitors' phones
+        Spacer(Modifier.width(10.dp))
         val g1Battery by G1StudioSync.battery.collectAsState()
         BatteryChip(g1Battery)
         Spacer(Modifier.width(8.dp))
